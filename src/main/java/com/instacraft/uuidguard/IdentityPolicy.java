@@ -25,6 +25,20 @@ public final class IdentityPolicy {
             );
         }
 
+        if (login.isFloodgateUnresolved()) {
+            if (settings.failClosedUnresolvedFloodgate()) {
+                return LoginDecision.block(
+                        DecisionType.BLOCK_FLOODGATE_UNRESOLVED,
+                        "Floodgate identity data was not available before login"
+                );
+            }
+            return LoginDecision.allow(
+                    DecisionType.ALLOW_FLOODGATE_UNRESOLVED,
+                    false,
+                    "Floodgate identity data was unavailable; allowed without writing identity state"
+            );
+        }
+
         if (stored == null || stored.canonicalUuid() == null) {
             return LoginDecision.allow(
                     DecisionType.ALLOW_REGISTER,

@@ -3,6 +3,10 @@ package com.instacraft.uuidguard;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -11,6 +15,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
 import org.bukkit.event.player.PlayerLoginEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -20,6 +25,10 @@ public final class UniqueUuidPlugin extends JavaPlugin implements Listener, Comm
     private FloodgateIdentityResolver resolver;
     private GuardSettings guardSettings;
     private MessageFormatter messages;
+    private final Map<ResolutionKey, PendingResolution> pendingResolutions = new ConcurrentHashMap<>();
+    private final AtomicLong resolvedAfterWait = new AtomicLong();
+    private final AtomicLong unresolvedAllowed = new AtomicLong();
+    private final AtomicLong unresolvedBlocked = new AtomicLong();
 
     @Override
     public void onEnable() {
@@ -46,16 +55,57 @@ public final class UniqueUuidPlugin extends JavaPlugin implements Listener, Comm
         getLogger().info("UniqueUUID guard disabled.");
     }
 
-    @EventHandler(priority = EventPriority.HIGH)
-    public void onPlayerLogin(PlayerLoginEvent event) {
-        if (event.getResult() != PlayerLoginEvent.Result.ALLOWED) {
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onAsyncPlayerPreLogin(AsyncPlayerPreLoginEvent event) {
+        if (event.getLoginResult() != AsyncPlayerPreLoginEvent.Result.ALLOWED) {
             return;
         }
 
+        prunePendingResolutions();
+        FloodgateIdentityResolver activeResolver = resolver;
+        IdentityResolution resolution = activeResolver.resolveWithWait(event.getName(), event.getUniqueId());
+        pendingResolutions.put(
+                resolutionKey(event.getName(), event.getUniqueId()),
+                new PendingResolution(resolution, System.currentTimeMillis())
+        );
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onPlayerLogin(PlayerLoginEvent event) {
         Player player = event.getPlayer();
-        LoginIdentity identity = resolver.resolve(player);
+        ResolutionKey resolutionKey = resolutionKey(player.getName(), player.getUniqueId());
+        if (event.getResult() != PlayerLoginEvent.Result.ALLOWED) {
+            pendingResolutions.remove(resolutionKey);
+            return;
+        }
+
+        PendingResolution pending = pendingResolutions.remove(resolutionKey);
+        IdentityResolution immediate = resolver.resolve(player);
+        IdentityResolution selected = selectResolution(pending, immediate);
+        LoginIdentity identity = selected.identity();
         StoredIdentity stored = store.lookup(identity.nameKey());
         LoginDecision decision = policy.evaluate(identity, stored, store.isCacheLoaded());
+
+        if ((pending != null && pending.resolution().resolvedAfterWait())
+                || (pending != null && !pending.resolution().definitive() && selected.definitive())) {
+            resolvedAfterWait.incrementAndGet();
+        }
+        if (!selected.definitive()) {
+            if (decision.allowed()) {
+                unresolvedAllowed.incrementAndGet();
+            } else {
+                unresolvedBlocked.incrementAndGet();
+            }
+            getLogger().warning("Floodgate identity unresolved for "
+                    + identity.playerName()
+                    + " after "
+                    + selected.attempts()
+                    + " lookups/"
+                    + selected.elapsedMillis()
+                    + "ms; decision="
+                    + decision.type()
+                    + "; identity state will not be written");
+        }
 
         if (decision.allowed()) {
             store.remember(identity, decision);
@@ -141,6 +191,7 @@ public final class UniqueUuidPlugin extends JavaPlugin implements Listener, Comm
     }
 
     private void rebuildRuntime() {
+        pendingResolutions.clear();
         if (store != null) {
             store.shutdown();
         }
@@ -174,6 +225,17 @@ public final class UniqueUuidPlugin extends JavaPlugin implements Listener, Comm
         sender.sendMessage(MessageFormatter.color("&7Floodgate prefix: &f" + resolver.floodgatePrefix()));
         sender.sendMessage(MessageFormatter.color("&7Dry run: &f" + guardSettings.dryRun()));
         sender.sendMessage(MessageFormatter.color("&7Fail closed without cache: &f" + guardSettings.failClosedWithoutCache()));
+        sender.sendMessage(MessageFormatter.color("&7Floodgate wait: &f"
+                + guardSettings.floodgateResolutionWaitMs()
+                + "ms"));
+        sender.sendMessage(MessageFormatter.color("&7Fail closed unresolved Floodgate: &f"
+                + guardSettings.failClosedUnresolvedFloodgate()));
+        sender.sendMessage(MessageFormatter.color("&7Resolved after wait: &f" + resolvedAfterWait.get()));
+        sender.sendMessage(MessageFormatter.color("&7Unresolved allowed/blocked: &f"
+                + unresolvedAllowed.get()
+                + "/"
+                + unresolvedBlocked.get()));
+        sender.sendMessage(MessageFormatter.color("&7Pending pre-login resolutions: &f" + pendingResolutions.size()));
         if (store.lastError() != null) {
             sender.sendMessage(MessageFormatter.color("&7Last database error: &c" + store.lastError()));
         }
@@ -197,5 +259,33 @@ public final class UniqueUuidPlugin extends JavaPlugin implements Listener, Comm
         if (stored.lastObservedUuid() != null) {
             sender.sendMessage(MessageFormatter.color("&7Last observed UUID: &f" + stored.lastObservedUuid()));
         }
+    }
+
+    private IdentityResolution selectResolution(PendingResolution pending, IdentityResolution immediate) {
+        if (immediate.definitive()) {
+            return immediate;
+        }
+        if (pending != null && pending.resolution().definitive()) {
+            return pending.resolution();
+        }
+        if (pending != null && pending.resolution().attempts() > immediate.attempts()) {
+            return pending.resolution();
+        }
+        return immediate;
+    }
+
+    private void prunePendingResolutions() {
+        long cutoff = System.currentTimeMillis() - 30_000L;
+        pendingResolutions.entrySet().removeIf(entry -> entry.getValue().createdAtMillis() < cutoff);
+    }
+
+    private ResolutionKey resolutionKey(String playerName, UUID presentedUuid) {
+        return new ResolutionKey(LoginIdentity.key(playerName), presentedUuid);
+    }
+
+    private record PendingResolution(IdentityResolution resolution, long createdAtMillis) {
+    }
+
+    private record ResolutionKey(String nameKey, UUID presentedUuid) {
     }
 }
