@@ -26,8 +26,38 @@ public record LoginIdentity(
         );
     }
 
+    public static LoginIdentity bedrockFromFloodgateUuid(String playerName, UUID floodgateUuid) {
+        return new LoginIdentity(
+                playerName,
+                key(playerName),
+                floodgateUuid,
+                floodgateUuid,
+                IdentityKind.BEDROCK,
+                floodgateUuid,
+                null,
+                "floodgate-uuid"
+        );
+    }
+
+    public static LoginIdentity unresolvedFloodgate(String playerName, UUID presentedUuid) {
+        return new LoginIdentity(
+                playerName,
+                key(playerName),
+                presentedUuid,
+                presentedUuid,
+                IdentityKind.UNKNOWN,
+                null,
+                null,
+                "floodgate-unresolved"
+        );
+    }
+
     public boolean isBedrock() {
         return kind.isBedrock();
+    }
+
+    public boolean isFloodgateUnresolved() {
+        return "floodgate-unresolved".equals(source);
     }
 
     public static String key(String name) {

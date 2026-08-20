@@ -50,6 +50,15 @@ identity:
   # Stores allowed login observations so future checks are fast and stable.
   remember-allowed-logins: true
 
+  # Waits off the main server thread for Floodgate data during async pre-login.
+  # A final immediate lookup is also performed during PlayerLoginEvent.
+  floodgate-resolution-wait-ms: 750
+  floodgate-poll-interval-ms: 25
+
+  # true prevents a player from entering under an offline UUID when Floodgate forwarding is unhealthy.
+  # false is diagnostic/availability mode and still never writes unresolved identity state.
+  fail-closed-unresolved-floodgate: true
+
 messages:
   # Sent when a Java and Bedrock player collide on the same visible username.
   duplicate-name: '&cYour Java and Bedrock username cannot be the same. Please contact staff.'
@@ -59,3 +68,6 @@ messages:
 
   # Sent only when fail-closed-without-cache is true and the cache cannot load.
   database-unavailable: '&cLogin identity checks are temporarily unavailable. Please try again shortly.'
+
+  # Sent only when fail-closed-unresolved-floodgate is true.
+  floodgate-unavailable: '&cBedrock identity checks are temporarily unavailable. Please try again shortly.'

@@ -27,6 +27,23 @@ public final class PolicySelfTest {
                 "returning Bedrock player with offline presented UUID is allowed by canonical Floodgate UUID"
         );
 
+        LoginIdentity unresolvedFloodgate = LoginIdentity.unresolvedFloodgate(
+                "GAMERBOY3216805",
+                UuidUtil.offlineUuid("GAMERBOY3216805")
+        );
+        assertDecision(
+                policy.evaluate(unresolvedFloodgate, storedBedrock, true),
+                DecisionType.BLOCK_FLOODGATE_UNRESOLVED,
+                false,
+                "missing Floodgate data is blocked without falsely classifying the login as Java"
+        );
+        assertDecision(
+                policy.evaluate(unresolvedFloodgate, null, true),
+                DecisionType.BLOCK_FLOODGATE_UNRESOLVED,
+                false,
+                "unresolved Floodgate login cannot register or enter with an offline UUID"
+        );
+
         StoredIdentity storedOfflineBug = stored(
                 "GAMERBOY3216805",
                 UuidUtil.offlineUuid("GAMERBOY3216805"),
@@ -93,6 +110,9 @@ public final class PolicySelfTest {
                 true,
                 true,
                 true,
+                750,
+                25,
+                false,
                 true,
                 false,
                 "player_uuid_data",
@@ -112,6 +132,30 @@ public final class PolicySelfTest {
                 true,
                 false,
                 "default fail-open mode allows without mutating identity state"
+        );
+
+        GuardSettings unresolvedFailOpen = new GuardSettings(
+                true,
+                true,
+                true,
+                true,
+                true,
+                750,
+                25,
+                false,
+                false,
+                false,
+                "player_uuid_data",
+                "uuid_guard_identity_meta",
+                5000,
+                5000
+        );
+        assertWrite(
+                new IdentityPolicy(unresolvedFailOpen).evaluate(unresolvedFloodgate, storedBedrock, true),
+                DecisionType.ALLOW_FLOODGATE_UNRESOLVED,
+                true,
+                false,
+                "optional unresolved fail-open mode allows diagnostics without writing identity state"
         );
 
         StoredIdentity unknownFloodgate = stored("FloodName", bedrockUuid, IdentityKind.UNKNOWN);

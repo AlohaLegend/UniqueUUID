@@ -39,6 +39,18 @@ public final class ConfigLoader {
                         "identity.remember-allowed-logins",
                         defaults.rememberAllowedLogins()
                 ),
+                Math.max(0, config.getInt(
+                        "identity.floodgate-resolution-wait-ms",
+                        defaults.floodgateResolutionWaitMs()
+                )),
+                Math.max(1, config.getInt(
+                        "identity.floodgate-poll-interval-ms",
+                        defaults.floodgatePollIntervalMs()
+                )),
+                config.getBoolean(
+                        "identity.fail-closed-unresolved-floodgate",
+                        defaults.failClosedUnresolvedFloodgate()
+                ),
                 config.getBoolean(
                         "database.fail-closed-without-cache",
                         defaults.failClosedWithoutCache()

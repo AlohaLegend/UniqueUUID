@@ -14,6 +14,7 @@ public final class MessageFormatter {
         String path = switch (decision.type()) {
             case BLOCK_CROSS_PLATFORM_NAME -> "messages.duplicate-name";
             case BLOCK_DATABASE_UNAVAILABLE -> "messages.database-unavailable";
+            case BLOCK_FLOODGATE_UNRESOLVED -> "messages.floodgate-unavailable";
             default -> "messages.uuid-mismatch";
         };
         return color(placeholders(config.getString(path, defaultMessage(decision)), identity, decision));
@@ -43,6 +44,9 @@ public final class MessageFormatter {
         }
         if (decision.type() == DecisionType.BLOCK_DATABASE_UNAVAILABLE) {
             return "&cLogin identity checks are temporarily unavailable. Please try again shortly.";
+        }
+        if (decision.type() == DecisionType.BLOCK_FLOODGATE_UNRESOLVED) {
+            return "&cBedrock identity checks are temporarily unavailable. Please try again shortly.";
         }
         return "&cYour username is already tied to another account. Please contact staff.";
     }
